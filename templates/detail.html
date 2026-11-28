@@ -6,6 +6,12 @@
   <div class="row gap title-row"><img class="logo-sm" src="{{ url_for('static', filename='img/logo.png') }}" alt="城管"><h1 class="title">记录详情</h1></div>
 </header>
 
+{% with msgs = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in msgs %}
+  <div class="banner {{ 'banner-ok' if cat == 'ok' else '' }}">{{ msg }}</div>
+  {% endfor %}
+{% endwith %}
+
 <div class="detail-grid">
 <div class="detail-info">
 <div class="card detail">
@@ -36,9 +42,17 @@
   <h2>现场照片（{{ before|length }}）</h2>
   <div class="photo-grid">
     {% for img in before %}
-    <a href="{{ url_for('uploads', filepath=img.filepath) }}" target="_blank">
-      <img src="{{ url_for('uploads', filepath=img.filepath) }}" alt="现场照片" loading="lazy">
-    </a>
+    <div class="photo-item">
+      <a href="{{ url_for('uploads', filepath=img.filepath) }}" target="_blank">
+        <img src="{{ url_for('uploads', filepath=img.filepath) }}" alt="现场照片" loading="lazy">
+      </a>
+      {# 拍糊/拍错可以单张删掉再传，不用整条记录重录 #}
+      <form method="post" action="{{ url_for('delete_photo', rid=r.id, iid=img.id) }}"
+            onsubmit="return confirm('删除这张照片？删了可以重新上传替换。');">
+        <input type="hidden" name="next" value="detail">
+        <button class="photo-del" type="submit" aria-label="删除这张照片">×</button>
+      </form>
+    </div>
     {% else %}
     <p class="muted">无照片</p>
     {% endfor %}
@@ -52,9 +66,16 @@
   <h2>整改后照片（{{ after|length }}）</h2>
   <div class="photo-grid">
     {% for img in after %}
-    <a href="{{ url_for('uploads', filepath=img.filepath) }}" target="_blank">
-      <img src="{{ url_for('uploads', filepath=img.filepath) }}" alt="整改照片" loading="lazy">
-    </a>
+    <div class="photo-item">
+      <a href="{{ url_for('uploads', filepath=img.filepath) }}" target="_blank">
+        <img src="{{ url_for('uploads', filepath=img.filepath) }}" alt="整改照片" loading="lazy">
+      </a>
+      <form method="post" action="{{ url_for('delete_photo', rid=r.id, iid=img.id) }}"
+            onsubmit="return confirm('删除这张照片？删了可以重新上传替换。');">
+        <input type="hidden" name="next" value="detail">
+        <button class="photo-del" type="submit" aria-label="删除这张照片">×</button>
+      </form>
+    </div>
     {% else %}
     <p class="muted">无整改照片</p>
     {% endfor %}

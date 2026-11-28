@@ -501,3 +501,25 @@ a.team-card:active, a.com-row:active, a.cat-chip:active, a.stat:active { opacity
   .header h1.title { font-size: 22px; }
   .org-note { position: static; margin-top: 24px; }
 }
+
+/* ---------- 照片单张删除（详情页 / 编辑页） ---------- */
+.photo-item { position: relative; }
+.photo-item a { display: block; }   /* 去掉图片下面那条行内基线空隙 */
+/* 右上角小删除键：手指点得中，所以不小于 28×28；深底白字，和 .btn-danger 同色系 */
+.photo-del {
+  position: absolute; top: 4px; right: 4px;
+  min-width: 28px; min-height: 28px; padding: 0 7px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: none; border-radius: 8px;
+  background: rgba(0,0,0,.55); color: #fff;
+  font-size: 16px; line-height: 1; cursor: pointer;
+}
+.photo-del:active { background: rgba(197,34,31,.85); }
+
+/* 编辑页「已有照片」：和下面的表单同宽，手机端左右留白才对得齐 */
+.existing-photos { padding: 16px 16px 0; }
+.existing-photos h2 { font-size: 15px; color: #1557b0; margin-bottom: 6px; }
+.existing-photos .photo-grid { margin-top: 6px; }
+@media (min-width: 768px) {
+  .existing-photos { max-width: 720px; margin: 0 auto; padding: 16px 0 0; }
+}

@@ -44,22 +44,42 @@ CATEGORIES = [
     "破坏市政设施", "乱倒垃圾", "噪音扰民", "投诉纠纷", "其他",
 ]
 
-# 描述模板：按分类给几条常用写法（从真实台账提炼），录入页点一下填入；
-# 「其他」是日常事务类。模板里的 X / XX 是占位，填的时候替换成实际情况。
+# 描述模板：分类 → 一句现成的「问题描述」。
+# 口径照《中心城区小区摸排情况》台账里的实际写法提炼：一律「小区/商铺 + 问题」的
+# 极简写法（如「小区牛皮癣」「商铺出店经营」），没有「X栋X处」这类占位符要手改，
+# 选完分类直接就能用，要细写再自己补。录入/编辑页点选分类即自动带出。
 DESCRIPTION_TEMPLATES = {
-    "违法搭建": ["X栋X单元顶楼违规搭建阳光房约X平米", "业主侵占公共区域搭建围栏/楼梯"],
-    "牛皮癣小广告": ["X栋单元门、楼道口张贴新增小广告X处", "X栋楼道新增牛皮癣，已拍照留存"],
-    "乱堆放杂物": ["X栋楼道口堆放旧家具、纸箱等杂物", "装修堆放建筑垃圾未及时清理", "绿化带内堆放杂物"],
-    "电动车乱停放": ["X栋门口电动车乱停放，堵塞消防通道"],
-    "流动摊贩": ["小区门口流动摊贩占道经营", "流动摊贩占道售卖，已现场劝导"],
-    "出店经营": ["XX店出店经营，货物占用人行道"],
-    "毁坏绿化": ["业主圈占绿地种菜，毁坏灌木约X平米", "绿化带种菜，异味扰民"],
-    "占道经营": ["XX周边摊贩占道经营，早高峰通行受阻"],
-    "破坏市政设施": ["X处市政设施损坏（路灯/井盖/健身器材）"],
-    "乱倒垃圾": ["绿化带内倾倒建筑垃圾X处", "生活垃圾未入桶，散落在XX处"],
-    "噪音扰民": ["XX（广场舞/夜市/装修/水泵）噪音扰民"],
-    "投诉纠纷": ["居民反映XX问题（漏水/污水/邻里纠纷），已上门了解", "X栋住户投诉XX，现场调解"],
-    "其他": ["查看一户一档资料整改情况", "物业质价评估现场检查", "协同消防检查", "现场办公"],
+    "违法搭建": "小区违规搭建",
+    "牛皮癣小广告": "小区牛皮癣",
+    "乱堆放杂物": "公共区域乱堆杂物",
+    "电动车乱停放": "小区电动车乱停放",
+    "流动摊贩": "小区门口流动摊贩",
+    "出店经营": "商铺出店经营",
+    "毁坏绿化": "小区破绿种菜",
+    "占道经营": "商铺在小区内占道经营",
+    "破坏市政设施": "小区市政设施损坏",
+    "乱倒垃圾": "小区堆放装修垃圾",
+    "噪音扰民": "小区噪音扰民",
+    "投诉纠纷": "小区居民投诉",
+    "其他": "小区日常巡查",
+}
+
+# 核销结果模板：分类 → 台账「整改举措」列常用的那一句。
+# 销号页打开就填好，和描述模板同一个口径（短、可直接进台账），用户可再改。
+RESULT_TEMPLATES = {
+    "违法搭建": "现场拆除并恢复原状",
+    "牛皮癣小广告": "督促物业及时进行清理",
+    "乱堆放杂物": "进行清理，并督促物业及时巡查进行清理",
+    "电动车乱停放": "现场劝导并搬离",
+    "流动摊贩": "现场劝导并搬离",
+    "出店经营": "现场制止并搬离",
+    "毁坏绿化": "进行清理",
+    "占道经营": "当场清理",
+    "破坏市政设施": "督促物业修复",
+    "乱倒垃圾": "进行清理，并督促物业及时巡查进行清理",
+    "噪音扰民": "现场协调处置",
+    "投诉纠纷": "现场沟通处置",
+    "其他": "现场沟通处置",
 }
 
 # 整改举措常用短语：销号页点一下填入
@@ -339,6 +359,15 @@ def init_db():
                        "(SELECT id FROM users ORDER BY id LIMIT 1)")
             db.execute("UPDATE users SET unit='', role='super', name='主账号'")
             print("[migrate] 已收敛为单账号：删除其余账号，保留最早建的那个")
+        # 清掉历史遗留的空名小区行：小区名是自由文本，历史上留空录入时会往
+        # communities 里写一条 name=''（或纯空格）—— 首页筛选下拉因此多一个空白
+        # 选项，这一行的 count 还会越攒越大、长期排在最前。这张表纯粹是「小区名
+        # 词频字典」，records 与它没有外键关联，删掉空名行不影响任何记录数据
+        # （records.community 为空的记录照样在，仍归到「未填小区」分组）。
+        # 源头已在 bump_community() 里堵住，这里只清一次历史脏数据，幂等。
+        cur = db.execute("DELETE FROM communities WHERE TRIM(name) = ''")
+        if cur.rowcount > 0:
+            print("[migrate] 已清理 %d 条空名小区记录" % cur.rowcount)
 
 
 def now() -> str:
@@ -394,21 +423,131 @@ def thumb_of(filepath):
     return f"{stem}_thumb.{ext}"
 
 
+# 空小区在分组、导出里统一叫这个名字（台账表头要有个能看的字，不能是空白）
+UNNAMED_COMMUNITY = "未填小区"
+
+# 牵头/配合部门的基础候选：最常见的几种组合。
+# 用户真正填过的值不写死在这里，而是 dept_options() 从库里现查，越用越全。
+BASE_DEPTS = ["社区、物业", "县城管局", "社区", "物业", "大队"]
+
+
+def _town_majority(cnt, last):
+    """按多数票定一个乡镇：票数多的赢，票数相同取最近一条（id 最大）。
+
+    cnt  = {乡镇: 记录条数}；last = {乡镇: 该乡镇下最大的记录 id}。
+    单独抽出来，是为了让导出的分组口径和「输小区自动带乡镇」用同一套判定 ——
+    两边各写一份的话，同一个小区在台账表头和自动填充里会显示成两个乡镇。
+    """
+    return max(cnt, key=lambda t: (cnt[t], last.get(t, -1)))
+
+
+def community_town_map(records=None):
+    """小区 → 所属乡镇（一个小区只认一个乡镇）。
+
+    不传 records：统计全库，一条 SQL 分组搞定（不做逐小区查询），供小区自动补全；
+    传 records：只按这批记录统计 —— 导出必须尊重筛选范围（筛「饶州街道」时，
+    某小区在本批里就只有饶州街道的记录，不能拿全库结果套，否则台账会错位）。
+
+    两种模式返回的键都是分组名（空小区归到「未填小区」），与 _ledger_groups_from
+    的分组键完全一致，取值规则也一致：条数多数票，票数相同取 id 最大的那条。
+    """
+    acc = {}   # 小区 → ({乡镇: 条数}, {乡镇: 最大 id})
+    if records is None:
+        rows = get_db().execute(
+            "SELECT community, town, COUNT(*) c, MAX(id) mid FROM records "
+            "GROUP BY community, town").fetchall()
+        for r in rows:
+            cnt, last = acc.setdefault(r["community"] or UNNAMED_COMMUNITY, ({}, {}))
+            t = (r["town"] or "").strip()
+            cnt[t] = cnt.get(t, 0) + r["c"]
+            last[t] = max(last.get(t, -1), r["mid"])
+    else:
+        for r in records:
+            cnt, last = acc.setdefault(r["community"] or UNNAMED_COMMUNITY, ({}, {}))
+            t = (r.get("town") or "").strip()
+            cnt[t] = cnt.get(t, 0) + 1
+            last[t] = max(last.get(t, -1), r["id"])
+    return {k: _town_majority(cnt, last) for k, (cnt, last) in acc.items()}
+
+
 def community_autocomplete(q, limit=8):
+    """小区自动补全：[{"name": 小区名, "town": 所属乡镇}]。
+
+    带上乡镇，是为了让前端输完小区名就自动选中乡镇 —— 一个小区归哪个乡镇
+    是确定的事实（口径同导出：按记录条数多数票），不该每次手选。
+    乡镇取自 records 的历史记录，还没建过记录的小区 town 给空串（前端据此不填）。
+    """
     db = get_db()
+    # TRIM(name) != '' 挡掉历史遗留的空名脏数据（bump_community("") 留下的那行），
+    # 空名字进补全列表只会多一个空选项；只过滤查询结果，不动库里那条记录
     if q:
         rows = db.execute(
-            "SELECT name FROM communities WHERE name LIKE ? ORDER BY count DESC LIMIT ?",
+            "SELECT name FROM communities WHERE name LIKE ? AND TRIM(name) != '' "
+            "ORDER BY count DESC LIMIT ?",
             (f"%{q}%", limit),
         ).fetchall()
     else:
         rows = db.execute(
-            "SELECT name FROM communities ORDER BY count DESC LIMIT ?", (limit,)
+            "SELECT name FROM communities WHERE TRIM(name) != '' "
+            "ORDER BY count DESC LIMIT ?", (limit,)
         ).fetchall()
-    return [r["name"] for r in rows]
+    towns = community_town_map()
+    return [{"name": r["name"], "town": towns.get(r["name"], "")} for r in rows]
+
+
+def dept_options():
+    """牵头/配合部门的候选：历史填过的值 + 台账表头现值 + 默认值 + 基础候选。
+
+    以前下拉里只有写死的几个，用户填过的「县环卫所」这类全被丢掉，下次还得手打。
+    这里把 records 两列的历史值按出现次数捞出来排在前面，用得越多越靠前；
+    接着补台账表头里用户自己改过的值 —— 输入框的 placeholder 用的就是它，
+    如果只出现在 placeholder 里而选不到，前后就不一致了。
+    去重、去空串，全部是字符串，顺序稳定（同频次按最早出现的记录 id）。
+    """
+    out, seen = [], set()
+
+    def _add(value):
+        """按顺序收一个候选，去空、去重，保证返回给模板的全是字符串。"""
+        v = (value or "").strip()
+        if v and v not in seen:
+            seen.add(v)
+            out.append(v)
+
+    rows = get_db().execute(
+        "SELECT dept, COUNT(*) c, MIN(id) fid FROM ("
+        "  SELECT TRIM(lead_dept) AS dept, id FROM records WHERE TRIM(lead_dept) != ''"
+        "  UNION ALL"
+        "  SELECT TRIM(assist_dept) AS dept, id FROM records"
+        "   WHERE TRIM(assist_dept) != ''"
+        ") GROUP BY dept ORDER BY c DESC, fid").fetchall()
+    for r in rows:
+        _add(r["dept"])
+    # 台账表头（导出页可改）的现值：placeholder 显示的就是这个，必须也能选到
+    for key, _label, default in LEDGER_DEPS:
+        _add(get_setting(key, default))
+    for _key, _label, default in LEDGER_DEPS:   # 三个出厂默认值兜底
+        _add(default)
+    for d in BASE_DEPTS:
+        _add(d)
+    return out
 
 
 def bump_community(name):
+    """小区名出现次数 +1（communities 是「小区名词频字典」，供自动补全等场景用）。
+
+    小区名是自由文本，新增 / 编辑记录时允许留空。留空就**什么都不写** ——
+    空名行没有任何用处，只会在字典表里多一条无意义的记录，它的 count 还会随着
+    每次留空录入越攒越大。这条记录唯一的实际出口是 /api/communities 的小区自动
+    补全候选（查询侧已过滤空名，用户看不到它）。
+    守卫放在这个函数里而不是散在各调用点，是为了不漏 —— 以后再加录入入口也不会踩坑。
+
+    名字统一 strip 后再写：'  阳光花园  ' 和 '阳光花园' 应该是同一个小区。
+    （现有调用点本来就已经 strip 过再传进来，这里只是把口径收拢到一处；
+    库里若已存在带空格的旧行，它以后不再被累加，不影响任何记录数据。）
+    """
+    name = (name or "").strip()
+    if not name:
+        return
     db = get_db()
     db.execute(
         "INSERT INTO communities(name, count) VALUES(?, 1) "
@@ -666,9 +805,16 @@ def create():
         # 发现日期：默认今天，补录时可改成实际巡查那天
         found_at = (request.form.get("found_at") or "").strip() or today_str()
         if town not in TOWNS:
-            return render_template("create.html", error="请选择所属乡镇",
-                                   categories=CATEGORIES,
-                                   today=today_str()), 400
+            # 校验失败要把整张表原样回填（模板里的 old.* 分支就是为这个写的），
+            # 否则乡镇漏选一次，小区、描述、日期全被清空，得重填一遍。
+            return render_template(
+                "create.html", error="请选择所属乡镇",
+                categories=CATEGORIES, today=today_str(), old=request.form,
+                tpl=DESCRIPTION_TEMPLATES, phrases=RESULT_PHRASES,
+                dept_options=dept_options(),
+                lead_default=get_setting("ledger_lead_dept",
+                                         "县城市管理综合行政执法大队"),
+                assist_default=get_setting("ledger_assist_dept", "社区、物业")), 400
         # 小区、分类、描述都可以留空（分类缺省记"其他"），之后可在详情页编辑补全
         db = get_db()
         cur = db.execute(
@@ -694,6 +840,7 @@ def create():
     return render_template(
         "create.html", error=None, categories=CATEGORIES, today=today_str(),
         tpl=DESCRIPTION_TEMPLATES, phrases=RESULT_PHRASES,
+        dept_options=dept_options(),
         lead_default=get_setting("ledger_lead_dept", "县城市管理综合行政执法大队"),
         assist_default=get_setting("ledger_assist_dept", "社区、物业"))
 
@@ -711,6 +858,28 @@ def detail(rid):
     after = [dict(i) for i in images if i["type"] == "after"]
     return render_template("detail.html", r=r, before=before, after=after,
                            user=current_user())
+
+
+def _edit_page(rid, r, error=None):
+    """编辑页的公共上下文：描述模板 + 现有照片 + 台账默认部门。
+
+    编辑页要能把拍错的照片删掉重传，所以现有照片一并查好传进模板
+    （before = 现场照，after = 整改后照）。POST 校验失败时也用这份上下文，
+    免得模板里的 tpl / phrases 拿不到值。
+    """
+    images = get_db().execute(
+        "SELECT * FROM images WHERE record_id=? ORDER BY id", (rid,)
+    ).fetchall()
+    return {
+        "r": r, "categories": CATEGORIES, "error": error,
+        "tpl": DESCRIPTION_TEMPLATES, "phrases": RESULT_PHRASES,
+        "before": [dict(i) for i in images if i["type"] == "before"],
+        "after": [dict(i) for i in images if i["type"] == "after"],
+        "dept_options": dept_options(),   # 下拉候选：历史填过的部门 + 默认值
+        "lead_default": get_setting("ledger_lead_dept",
+                                    "县城市管理综合行政执法大队"),
+        "assist_default": get_setting("ledger_assist_dept", "社区、物业"),
+    }
 
 
 @app.route("/record/<int:rid>/edit", methods=["GET", "POST"])
@@ -731,8 +900,8 @@ def edit_record(rid):
         found_at = (request.form.get("found_at") or "").strip() or \
             (r["found_at"] or r["created_at"][:10])
         if town not in TOWNS:
-            return render_template("edit.html", r=r, categories=CATEGORIES,
-                                   error="请选择所属乡镇"), 400
+            return render_template("edit.html",
+                                   **_edit_page(rid, r, "请选择所属乡镇")), 400
         get_db().execute(
             "UPDATE records SET town=?, community=?, category=?, description=?, "
             "deadline=?, lead_dept=?, assist_dept=?, found_at=? WHERE id=?",
@@ -758,11 +927,7 @@ def edit_record(rid):
         log_action("编辑巡查记录", f"记录#{rid} {community or '未填小区'} · {category}")
         bump_community(community)
         return redirect(url_for("detail", rid=rid))
-    return render_template(
-        "edit.html", r=r, categories=CATEGORIES,
-        tpl=DESCRIPTION_TEMPLATES, phrases=RESULT_PHRASES,
-        lead_default=get_setting("ledger_lead_dept", "县城市管理综合行政执法大队"),
-        assist_default=get_setting("ledger_assist_dept", "社区、物业"))
+    return render_template("edit.html", **_edit_page(rid, r))
 
 
 @app.route("/record/<int:rid>/delete", methods=["POST"])
@@ -802,6 +967,67 @@ def delete_record(rid):
     return redirect(url_for("index"))
 
 
+@app.route("/record/<int:rid>/photo/<int:iid>/delete", methods=["POST"])
+@require_user
+def delete_photo(rid, iid):
+    """删单张照片（拍糊/拍错了重传）。整个记录不动，只删这一张。"""
+    db = get_db()
+    img = db.execute("SELECT * FROM images WHERE id=?", (iid,)).fetchone()
+    # 照片必须属于这条记录：不然把网址里的 iid 换成别人的照片 id 就能越权删
+    if not img or img["record_id"] != rid:
+        abort(404)
+    db.execute("DELETE FROM images WHERE id=?", (iid,))
+    db.commit()
+    log_action("删除照片",
+               f"记录#{rid} · {'整改前' if img['type'] == 'before' else '整改后'}照片")
+    # 先删库再删文件：万一文件删不掉（被占用/权限），只是留个孤儿文件，
+    # 页面不会再显示它，也不影响记录本身。
+    p = UPLOADS_DIR / img["filepath"]
+    try:
+        if p.exists():
+            p.unlink()
+        t = UPLOADS_DIR / thumb_of(img["filepath"])
+        if t.exists():
+            t.unlink()
+    except OSError:
+        pass
+    # 顺手收掉变空的目录，免得备份一直把空壳目录打包进去。
+    # 只收 records/<rid> 这一层，不动 uploads 根目录：根目录是 NAS 上的挂载卷目录，
+    # 而且 save_photos 也会自己重建，没必要冒这个险。
+    for d in {UPLOADS_DIR / f"records/{rid}/before",
+              UPLOADS_DIR / f"records/{rid}/after"}:
+        try:
+            d.rmdir()                      # 只有空目录才成功
+            d.parent.rmdir()               # records/<rid>
+        except OSError:
+            pass
+    flash("照片已删除，可重新上传替换", "ok")
+    # 回哪个页面：只认这三个白名单值，别拿用户传的字符串直接做跳转（开放重定向）
+    nxt = (request.form.get("next") or "").strip()
+    if nxt == "edit_record":
+        return redirect(url_for("edit_record", rid=rid))
+    if nxt == "close":
+        return redirect(url_for("close", rid=rid))
+    return redirect(url_for("detail", rid=rid))
+
+
+def _close_page(r, error=None, result=""):
+    """销号页的公共上下文。
+
+    销号日期默认取这条记录的发现日期（用户定的口径：当天发现当天销号，
+    隔天才销号再手改），不再默认「今天」——补录老记录时默认今天会算错期间。
+    处理结果按分类先填一句常用的，用户可改。
+    """
+    found = (r["found_at"] or r["created_at"][:10])[:10]
+    return {
+        "r": r, "error": error,
+        "phrases": RESULT_PHRASES,
+        "closed_default": found,
+        "result_default": RESULT_TEMPLATES.get(r["category"], ""),
+        "result_value": result,
+    }
+
+
 @app.route("/record/<int:rid>/close", methods=["GET", "POST"])
 @require_user
 def close(rid):
@@ -813,7 +1039,9 @@ def close(rid):
     if request.method == "POST":
         result = (request.form.get("result") or "").strip()
         if not result:
-            return render_template("close.html", r=r, error="处理结果要填")
+            # 校验失败也带上完整上下文，并把已填的结果回填
+            return render_template(
+                "close.html", **_close_page(r, "处理结果要填", result))
         deadline = (request.form.get("deadline") or "").strip() or r["deadline"]
         db = get_db()
         saved = save_photos(request.files.getlist("photos"),
@@ -823,8 +1051,10 @@ def close(rid):
             "VALUES(?,?,?,?)",
             [(rid, "after", p[0], now()) for p in saved],
         )
-        # 销号日期可填：默认今天，补录/隔天销号能改成真实日期
-        closed_at = (request.form.get("closed_at") or "").strip() or now()
+        # 销号日期可填：默认同发现日期（页面上已填好），隔天销号就改成实际那天。
+        # 一个都没拿到时才退回当前时间，保证这列不空。
+        closed_at = (request.form.get("closed_at") or "").strip() or \
+            (r["found_at"] or r["created_at"][:10])[:10] or now()
         db.execute(
             "UPDATE records SET status='closed', result=?, closed_at=?, "
             "deadline=? WHERE id=?", (result, closed_at, deadline, rid),
@@ -832,8 +1062,7 @@ def close(rid):
         db.commit()
         log_action("整改销号", f"记录#{rid} {r['community'] or '未填小区'} · {r['category']}")
         return redirect(url_for("detail", rid=rid))
-    return render_template("close.html", r=r, error=None, today=today_str(),
-                           phrases=RESULT_PHRASES)
+    return render_template("close.html", **_close_page(r))
 
 
 # ---------- 统计 ----------
@@ -991,21 +1220,15 @@ def _ledger_groups_from(where, params):
     order = {c: i for i, c in enumerate(CATEGORIES)}
     by_comm = {}
     for r in records:
-        by_comm.setdefault(r["community"] or "未填小区", []).append(r)
+        by_comm.setdefault(r["community"] or UNNAMED_COMMUNITY, []).append(r)
 
-    def _comm_town(recs):
-        """一个小区只认一个乡镇：按记录条数的多数票定，票数相同取最近一条（id 最大）。
-
-        同一小区被填成两个乡镇时（历史数据难免），必须只归一个乡镇，
-        否则排序用的乡镇和表头显示的乡镇会取自不同记录，导出里同一个小区
-        会被拆成两块（饶州街道 → 鄱阳镇 → 饶州街道 → 鄱阳镇）。
-        """
-        cnt, last = {}, {}
-        for r in recs:
-            t = (r.get("town") or "").strip()
-            cnt[t] = cnt.get(t, 0) + 1
-            last[t] = max(last.get(t, -1), r["id"])
-        return max(cnt, key=lambda t: (cnt[t], last[t]))
+    # 小区 → 乡镇：一个小区只认一个乡镇，按记录条数多数票定，票数相同取最近一条（id 最大）。
+    # 同一小区被填成两个乡镇时（历史数据难免），必须只归一个乡镇，否则排序用的乡镇
+    # 和表头显示的乡镇会取自不同记录，导出里同一个小区会被拆成两块
+    # （饶州街道 → 鄱阳镇 → 饶州街道 → 鄱阳镇）。
+    # 这里按「当前这批记录」统计（不是全库），否则带着筛选条件导出时乡镇会跟着变；
+    # 取值规则与「输小区自动带乡镇」共用 community_town_map，两边不会打架。
+    town_map = community_town_map(records)
 
     def _town_rank(t):
         """排序用的乡镇序号：饶州街道 0、鄱阳镇 1，认不出的排最后。"""
@@ -1013,12 +1236,12 @@ def _ledger_groups_from(where, params):
 
     # 小区排序：先按乡镇（饶州街道在上、鄱阳镇在下），同乡镇内再按小区名
     def _group_key(item):
-        comm, recs = item
-        return (_town_rank(_comm_town(recs)), comm)
+        comm, _recs = item
+        return (_town_rank(town_map[comm]), comm)
 
     groups = []
     for comm, _recs in sorted(by_comm.items(), key=_group_key):
-        town = _comm_town(_recs)   # 排序与表头用同一个值，不再各取一条记录
+        town = town_map[comm]      # 排序与表头用同一个值，不再各取一条记录
         recs = sorted(by_comm.get(comm, []),
                       key=lambda r: (order.get(r["category"], 99), r["id"]))
         rows = []

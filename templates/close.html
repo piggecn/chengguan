@@ -6,17 +6,16 @@
   <div class="row gap title-row"><img class="logo-sm" src="{{ url_for('static', filename='img/logo.png') }}" alt="城管"><h1 class="title">整改销号</h1></div>
 </header>
 <form method="post" enctype="multipart/form-data" class="form" data-draft="1">
-  <label>处理结果
+  <label>处理结果（已按分类填好，可改）
     <textarea name="result" class="input textarea" rows="4"
-              placeholder="如：已拆除违建围栏，恢复公共区域" required></textarea>
+              placeholder="如：已拆除违建围栏，恢复公共区域" required>{{ result_value }}</textarea>
   </label>
   <div id="result-phrases" class="tpl-row"></div>
-  <label>销号日期（默认今天；隔天才销号就改成实际那天）
-    <input type="date" name="closed_at" class="input" value="{{ today }}">
+  <label>销号日期（默认同发现日期；隔天才销号就改成实际那天）
+    <input type="date" name="closed_at" class="input" value="{{ closed_default }}">
   </label>
-  <label>整改期限（可选，整改到位日期）
+  <label>整改期限（自动同销号日期，可手改）
     <input type="date" name="deadline" class="input" value="{{ r.deadline }}">
-    <button type="button" class="tpl-btn" onclick="syncDeadline()">同销号日期</button>
   </label>
   <label>整改后照片（可多张）
     <input type="file" name="photos" accept="image/*" multiple capture="environment"
@@ -31,19 +30,33 @@
 </form>
 <script>
 const PHRASES = {{ phrases | tojson }};
+const RESULT_DEFAULT = {{ result_default | tojson }};
 const resTa = document.querySelector('textarea[name=result]');
 const box = document.getElementById('result-phrases');
-box.innerHTML = '<span class="tpl-hint">常用（点一下填入，还能再改）：</span>';
+box.innerHTML = '<span class="tpl-hint">常用（点一下替换，还能再改）：</span>';
 PHRASES.forEach(function(p) {
   const b = document.createElement('button');
   b.type = 'button'; b.className = 'tpl-btn'; b.textContent = p;
   b.onclick = function() { resTa.value = p; };
   box.appendChild(b);
 });
-function syncDeadline() {
-  const c = document.querySelector('input[name=closed_at]');
-  const d = document.querySelector('input[name=deadline]');
-  if (c && c.value) d.value = c.value;
+// 打开页面：结果还空着就按分类填一句台账常用的写法（用户直接能提交，也能再改）
+if (!resTa.value.trim() && RESULT_DEFAULT) resTa.value = RESULT_DEFAULT;
+
+// 整改期限默认跟着销号日期走；用户自己动过就脱离跟随。
+// 脚本赋值不触发 input/change，所以自动填不会把自己误标成「手改过」。
+const closedInput = document.querySelector('input[name=closed_at]');
+const deadlineInput = document.querySelector('input[name=deadline]');
+let deadlineTouched = false;
+deadlineInput.addEventListener('input', function () { deadlineTouched = true; });
+deadlineInput.addEventListener('change', function () { deadlineTouched = true; });
+function followClosed() {
+  if (!closedInput.value) return;
+  if (!deadlineInput.value || !deadlineTouched) deadlineInput.value = closedInput.value;
 }
+// 打开页面：整改期限空着（老记录没填过）就补成销号日期
+if (!deadlineInput.value && closedInput.value) deadlineInput.value = closedInput.value;
+closedInput.addEventListener('input', followClosed);
+closedInput.addEventListener('change', followClosed);
 </script>
 {% endblock %}

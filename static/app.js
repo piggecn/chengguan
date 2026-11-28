@@ -142,29 +142,80 @@
     });
   });
 
-  // ---------- 小区自动补全 ----------
+  // ---------- 小区自动补全（顺带把乡镇带出来） ----------
+  // 一个小区归哪个乡镇是确定的事实（后端按历史记录多数票算好），
+  // 所以输完小区名就自动选中乡镇，不用每次手选；用户手改过乡镇之后就不再覆盖。
   var datalist = document.getElementById("community-list");
   if (datalist) {
     var communityInput = document.querySelector('input[name="community"]');
+    var townSelect = document.querySelector('select[name="town"]');
+    var communityTowns = {};   // 小区名 → 乡镇（来自 /api/communities 的 town 字段）
+    var townTouched = false;   // 用户自己动过乡镇下拉框
+    var firstLoad = true;      // 第一次拿到候选（编辑页打开时靠这一次补乡镇）
     var timer = null;
+
+    if (townSelect) {
+      // 只认真人的 change：脚本赋值不会触发 change，所以自动填不会把自己标成「改过」
+      townSelect.addEventListener("change", function () { townTouched = true; });
+    }
+
+    // 乡镇下拉里有没有这个值：历史脏数据（认不出的乡镇）不能硬塞给 select，
+    // 塞进去 select 会显示成空，反倒把用户选好的乡镇清掉了
+    function townHasOption(val) {
+      for (var i = 0; i < townSelect.options.length; i++) {
+        if (townSelect.options[i].value === val) { return true; }
+      }
+      return false;
+    }
+
+    // 按输入框当前值精确对齐乡镇（对不上就什么都不做，不清空用户已选的）
+    // skipConflict 只在「刚打开页面那一次」为真，用来保护编辑页里库里存的乡镇
+    function syncTown(skipConflict) {
+      if (!communityInput || !townSelect || townTouched) { return; }
+      var name = communityInput.value.trim();
+      var town = name ? communityTowns[name] : "";
+      if (!town || !townHasOption(town)) { return; }
+      if (town === townSelect.value) { return; }
+      // 编辑页打开时乡镇是库里存的：和多数票口径不一致，就当用户是特意选的，
+      // 第一次自动对齐时不动它（之后用户改小区名了再照常带出）
+      if (skipConflict && townSelect.value) { return; }
+      townSelect.value = town;
+    }
+
+    function loadCommunities(q) {
+      fetch("/api/communities?q=" + encodeURIComponent(q))
+        .then(function (r) { return r.json(); })
+        .then(function (items) {
+          datalist.innerHTML = "";
+          communityTowns = {};
+          (items || []).forEach(function (item) {
+            var name = (item && item.name) || "";
+            if (!name) { return; }
+            var opt = document.createElement("option");
+            opt.value = name;
+            datalist.appendChild(opt);
+            if (item.town) { communityTowns[name] = item.town; }
+          });
+          syncTown(firstLoad);
+          firstLoad = false;
+        })
+        .catch(function () {});
+    }
+
     if (communityInput) {
       communityInput.addEventListener("input", function () {
         clearTimeout(timer);
         var q = communityInput.value.trim();
         timer = setTimeout(function () {
-          fetch("/api/communities?q=" + encodeURIComponent(q))
-            .then(function (r) { return r.json(); })
-            .then(function (names) {
-              datalist.innerHTML = "";
-              names.forEach(function (n) {
-                var opt = document.createElement("option");
-                opt.value = n;
-                datalist.appendChild(opt);
-              });
-            })
-            .catch(function () {});
+          loadCommunities(q);
         }, 200);
       });
+      // 从补全列表点选、或焦点离开（change 只在值变了时触发，正好够用）
+      communityInput.addEventListener("change", function () {
+        syncTown(false);
+      });
+      // 打开页面小区已有值（编辑页，或新增页校验失败回填）就先拉一次候选并对齐乡镇
+      if (communityInput.value.trim()) { loadCommunities(communityInput.value.trim()); }
     }
   }
 

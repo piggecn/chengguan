@@ -5,6 +5,55 @@
   <a class="back" href="{{ url_for('detail', rid=r.id) }}">← 返回</a>
   <div class="row gap title-row"><img class="logo-sm" src="{{ url_for('static', filename='img/logo.png') }}" alt="城管"><h1 class="title">编辑巡查记录</h1></div>
 </header>
+
+{% with msgs = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in msgs %}
+  <div class="banner {{ 'banner-ok' if cat == 'ok' else '' }}">{{ msg }}</div>
+  {% endfor %}
+{% endwith %}
+
+{% if before or after %}
+{# 拍糊、拍错、拍重的照片在这里删掉，回表单重新拍一张补上就行 #}
+<section class="existing-photos">
+  <h2>已有照片（{{ before|length + after|length }} 张）</h2>
+  <p class="muted small">点照片右上角的 × 可删；删错了可重新上传替换。</p>
+  {% if before %}
+  <p class="muted small">现场照片（整改前）</p>
+  <div class="photo-grid">
+    {% for img in before %}
+    <div class="photo-item">
+      <a href="{{ url_for('uploads', filepath=img.filepath) }}" target="_blank">
+        <img src="{{ url_for('uploads', filepath=img.filepath) }}" alt="现场照片" loading="lazy">
+      </a>
+      <form method="post" action="{{ url_for('delete_photo', rid=r.id, iid=img.id) }}"
+            onsubmit="return confirm('删除这张照片？删了可以重新上传替换。');">
+        <input type="hidden" name="next" value="edit_record">
+        <button class="photo-del" type="submit" aria-label="删除这张照片">×</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% if after %}
+  <p class="muted small">整改后照片</p>
+  <div class="photo-grid">
+    {% for img in after %}
+    <div class="photo-item">
+      <a href="{{ url_for('uploads', filepath=img.filepath) }}" target="_blank">
+        <img src="{{ url_for('uploads', filepath=img.filepath) }}" alt="整改照片" loading="lazy">
+      </a>
+      <form method="post" action="{{ url_for('delete_photo', rid=r.id, iid=img.id) }}"
+            onsubmit="return confirm('删除这张照片？删了可以重新上传替换。');">
+        <input type="hidden" name="next" value="edit_record">
+        <button class="photo-del" type="submit" aria-label="删除这张照片">×</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+
 <form method="post" enctype="multipart/form-data" class="form">
   <label>所属乡镇
     <select name="town" class="input" required>
@@ -28,7 +77,7 @@
       {% endfor %}
     </span>
   </label>
-  <label>问题描述（可不填）
+  <label>问题描述（点分类自动带出，可再改）
     <textarea name="description" class="input textarea" rows="4">{{ r.description }}</textarea>
   </label>
   <div id="desc-tpl" class="tpl-row"></div>
@@ -36,9 +85,8 @@
     <input type="date" name="found_at" class="input"
            value="{{ r.found_at or r.created_at[:10] }}">
   </label>
-  <label>整改期限（可选）
+  <label>整改期限（自动同发现日期，可手改）
     <input type="date" name="deadline" class="input" value="{{ r.deadline }}">
-    <button type="button" class="tpl-btn" onclick="syncDeadline()">同发现日期</button>
   </label>
   {% if r.status == 'closed' %}
   <label>销号日期（填错了可以在这里改）
@@ -49,10 +97,10 @@
   <label>牵头部门（可选，留空用台账默认）
     <input name="lead_dept" class="input" list="dept-list" autocomplete="off"
            value="{{ r.lead_dept }}" placeholder="{{ lead_default }}">
+    {# 候选来自后端：库里填过的部门（用得多的在前）+ 台账默认值 + 基础候选，
+       牵头和配合两个输入框共用这一份，越用越全 #}
     <datalist id="dept-list">
-      <option value="{{ lead_default }}"><option value="社区、物业">
-      <option value="县城管局"><option value="社区">
-      <option value="物业"><option value="大队">
+      {% for d in dept_options %}<option value="{{ d }}">{% endfor %}
     </datalist>
   </label>
   <label>配合部门（可选，留空用台账默认）
@@ -73,29 +121,81 @@
 const TPL = {{ tpl | tojson }};
 const descTa = document.querySelector('textarea[name=description]');
 const tplBox = document.getElementById('desc-tpl');
-function renderTpl() {
+// 上一次自动填进描述框的值：只有描述框还等于它，才说明用户没改过，可以跟着分类换
+let autoDesc = '';
+
+function showHint(msg) {
+  tplBox.innerHTML = '';
+  const s = document.createElement('span');
+  s.className = 'tpl-hint';
+  s.textContent = msg;
+  tplBox.appendChild(s);
+}
+
+// 用户自己写了内容时不覆盖，只给一个「点一下才替换」的按钮
+function showReplace(text) {
+  tplBox.innerHTML = '';
+  const s = document.createElement('span');
+  s.className = 'tpl-hint';
+  s.textContent = '描述里已有内容，没动它；要换成模板就点：';
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'tpl-btn';
+  b.textContent = '用“' + text + '”替换';
+  b.onclick = function () {
+    descTa.value = text;
+    autoDesc = text;
+    showHint('已换成模板，可再改');
+  };
+  tplBox.appendChild(s);
+  tplBox.appendChild(b);
+}
+
+// 点选分类就自动带出该分类的极简描述
+function fillByCategory() {
   const cat = document.querySelector('input[name=category]:checked');
-  const list = (cat && TPL[cat.value]) || [];
-  if (!list.length) {
-    tplBox.innerHTML = '<span class="tpl-hint">换个分类可切对应描述模板</span>';
+  const text = (cat && TPL[cat.value]) || '';
+  if (!text) {
+    showHint('选个分类，这里自动带出常用描述');
     return;
   }
-  tplBox.innerHTML = '<span class="tpl-hint">常用（点一下替换描述）：</span>';
-  list.forEach(function(t) {
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'tpl-btn'; b.textContent = t;
-    b.onclick = function() { descTa.value = t; };
-    tplBox.appendChild(b);
-  });
+  const cur = descTa.value.trim();
+  if (cur === text) {
+    // 已经是这个分类的原文了，别再给「替换成一样的内容」这种按钮
+    autoDesc = text;
+    showHint('描述已和该分类的模板一致，可再改');
+    return;
+  }
+  if (!cur || cur === autoDesc) {
+    // 空着 = 还没写；等于上次自动填的 = 没改过。这两种都跟着分类走
+    descTa.value = text;
+    autoDesc = text;
+    showHint('已按分类填入，可再改');
+  } else {
+    // 编辑页打开时描述来自数据库，算「用户自己写的」，这里只给替换按钮
+    showReplace(text);
+  }
 }
-renderTpl();
-document.querySelectorAll('input[name=category]').forEach(function(r) {
-  r.addEventListener('change', renderTpl);
+fillByCategory();
+document.querySelectorAll('input[name=category]').forEach(function (r) {
+  r.addEventListener('change', fillByCategory);
 });
-function syncDeadline() {
-  const f = document.querySelector('input[name=found_at]');
-  const d = document.querySelector('input[name=deadline]');
-  if (f && f.value) d.value = f.value;
+
+// 整改期限默认跟着发现日期走：发现日期是唯一源头。
+// 用户自己动过整改期限就「脱离跟随」，不再被覆盖（脚本赋值不触发 input/change，
+// 所以下面这种赋值不会把自己误标成「用户改过」）。
+const foundInput = document.querySelector('input[name=found_at]');
+const deadlineInput = document.querySelector('input[name=deadline]');
+let deadlineTouched = false;
+deadlineInput.addEventListener('input', function () { deadlineTouched = true; });
+deadlineInput.addEventListener('change', function () { deadlineTouched = true; });
+function followFound() {
+  if (!foundInput.value) return;
+  if (!deadlineInput.value || !deadlineTouched) deadlineInput.value = foundInput.value;
 }
+// 打开页面：整改期限还是空的（老记录没填过）就补成发现日期
+if (!deadlineInput.value && foundInput.value) deadlineInput.value = foundInput.value;
+foundInput.addEventListener('input', followFound);
+foundInput.addEventListener('change', followFound);
 </script>
 {% endblock %}
