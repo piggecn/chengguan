@@ -867,7 +867,7 @@ def detail(rid):
 
 
 def _edit_page(rid, r, error=None):
-    """编辑页的公共上下文：描述模板 + 现有照片 + 台账默认部门。
+    """编辑页的公共上下文：描述模板 + 现有照片 + 台账默认部门 + 处理结果。
 
     编辑页要能把拍错的照片删掉重传，所以现有照片一并查好传进模板
     （before = 现场照，after = 整改后照）。POST 校验失败时也用这份上下文，
@@ -885,6 +885,10 @@ def _edit_page(rid, r, error=None):
         "lead_default": get_setting("ledger_lead_dept",
                                     "县城市管理综合行政执法大队"),
         "assist_default": get_setting("ledger_assist_dept", "社区、物业"),
+        # 处理结果（台账「整改举措」列）：以前只能在销号那一下填，写错了改不了。
+        # 已销号的记录把库里的值回填到编辑页的 textarea；未销号的记录压根没有
+        # 处理结果，给空串即可（模板里也不会渲染这个框）。
+        "result_value": (r["result"] or "") if r["status"] == "closed" else "",
     }
 
 
@@ -920,6 +924,20 @@ def edit_record(rid):
             if closed_at:
                 get_db().execute(
                     "UPDATE records SET closed_at=? WHERE id=?", (closed_at, rid))
+            # 处理结果（台账「整改举措」列）：销号之后就进不了销号页了，写错的
+            # 举措只能在这里改。按库里查出来的 status 判断，未销号记录就算手写
+            # 表单塞了 result 也一律忽略（待处理的记录不该有处理结果）。
+            #
+            # 空值不覆盖库里的原值，只提示：台账要报上级，举措被一次误清空比
+            # 「这次没改成」严重得多；也正因为如此不能用「400 + 重新渲染」报错
+            # ——编辑页表单是拿库里的 r 回填的，一 400 用户这次改的小区/描述/
+            # 发现日期全都丢了。所以走「别的字段照常保存 + 结果保留原值 + 提示」。
+            result = (request.form.get("result") or "").strip()
+            if result:
+                get_db().execute(
+                    "UPDATE records SET result=? WHERE id=?", (result, rid))
+            else:
+                flash("处理结果不能为空，已保留原来的内容", "error")
         # 编辑时补拍/补充的现场照片，并入「整改前」照片
         saved = save_photos(request.files.getlist("photos"),
                             f"records/{rid}/before")

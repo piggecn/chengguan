@@ -89,6 +89,14 @@
     <input type="date" name="deadline" class="input" value="{{ r.deadline }}">
   </label>
   {% if r.status == 'closed' %}
+  {# 处理结果就是台账里的「整改举措」列。原来只有销号那一刻能填，销过号之后
+     销号页直接跳详情，写错了永远改不了。这里补上编辑入口。
+     required 只是第一层拦截，后端还会兜底（空值保留原值，不清空台账）。 #}
+  <label>处理结果（台账「整改举措」列，改错了在这里改）
+    <textarea name="result" class="input textarea" rows="4"
+              required>{{ result_value }}</textarea>
+  </label>
+  <div id="result-phrases" class="tpl-row"></div>
   <label>销号日期（填错了可以在这里改）
     <input type="date" name="closed_at" class="input"
            value="{{ r.closed_at[:10] if r.closed_at else '' }}">
@@ -206,5 +214,25 @@ function followFound() {
 if (!deadlineInput.value && foundInput.value) deadlineInput.value = foundInput.value;
 foundInput.addEventListener('input', followFound);
 foundInput.addEventListener('change', followFound);
+
+// 处理结果的常用短语按钮：做法和销号页一样，点一下替换成该短语，替换完还能再改。
+// 只有已销号的记录才渲染这个框（未销号没有处理结果），所以先判断存不存在。
+const PHRASES = {{ phrases | tojson }};
+const resultTa = document.querySelector('textarea[name=result]');
+const phraseBox = document.getElementById('result-phrases');
+if (resultTa && phraseBox) {
+  const hint = document.createElement('span');
+  hint.className = 'tpl-hint';
+  hint.textContent = '常用（点一下替换，还能再改）：';
+  phraseBox.appendChild(hint);
+  PHRASES.forEach(function (p) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tpl-btn';
+    b.textContent = p;
+    b.onclick = function () { resultTa.value = p; };
+    phraseBox.appendChild(b);
+  });
+}
 </script>
 {% endblock %}
