@@ -401,18 +401,24 @@ def require_user(view):
 
 # ---------- 图片 ----------
 def save_photos(files, subdir):
+    # 先滤掉「没选文件 / 文件名为空」的项，再决定要不要建目录：
+    # 不选文件直接点提交时，这里连 records/<id>/after 都不建 ——
+    # 否则每点一次「上传」就在 uploads 里留一个空壳目录，备份会一直把它打包进去。
+    # 过滤后为空直接返回空列表，各调用点的行为与以前一致（以前也是空列表，只是多建了目录）。
+    files = [f for f in files if f and f.filename]
+    if not files:
+        return []
     base = UPLOADS_DIR / subdir
     base.mkdir(parents=True, exist_ok=True)
     saved = []
     for f in files:
-        if not f or not f.filename:
-            continue
         uid = uuid.uuid4().hex
         orig = f"{uid}.jpg"
         thumb = f"{uid}_thumb.jpg"
         try:
             image_utils.process(f, base / orig, base / thumb)
         except ValueError:
+            # 不是能识别的图片（比如把 txt 改了后缀）：跳过，由调用点给用户提示
             continue
         saved.append((f"{subdir}/{orig}", f"{subdir}/{thumb}"))
     return saved
@@ -923,6 +929,24 @@ def edit_record(rid):
                 "VALUES(?,?,?,?)",
                 [(rid, "before", p2[0], now()) for p2 in saved],
             )
+        # 已销号的记录还能补「整改后」照片（删掉的要能补回来，否则就是只删不补）。
+        # 必须按库里查出来的 status 判断：模板里藏起来的字段挡不住手写表单，
+        # 未销号记录不该出现整改后照片（台账里会自相矛盾）。
+        if r["status"] == "closed":
+            after_files = [f for f in request.files.getlist("photos_after")
+                           if f and f.filename]
+            saved_after = save_photos(after_files, f"records/{rid}/after")
+            if saved_after:
+                get_db().executemany(
+                    "INSERT INTO images(record_id, type, filepath, created_at) "
+                    "VALUES(?,?,?,?)",
+                    [(rid, "after", p[0], now()) for p in saved_after],
+                )
+                flash(f"已补充 {len(saved_after)} 张整改后照片", "ok")
+            elif after_files:
+                # 选了文件但一张都没存成（不是图片 / 格式不支持）：必须说一声。
+                # 静默跳过正是 v1.0.12「删了能重传」翻车的同一类坑 —— 用户以为传上了。
+                flash("补充的整改后照片没读到可用图片（支持 JPG/PNG/HEIC）", "error")
         get_db().commit()
         log_action("编辑巡查记录", f"记录#{rid} {community or '未填小区'} · {category}")
         bump_community(community)
@@ -1008,6 +1032,43 @@ def delete_photo(rid, iid):
         return redirect(url_for("edit_record", rid=rid))
     if nxt == "close":
         return redirect(url_for("close", rid=rid))
+    return redirect(url_for("detail", rid=rid))
+
+
+@app.route("/record/<int:rid>/photo/after", methods=["POST"])
+@require_user
+def add_after_photos(rid):
+    """给已销号记录补拍整改后照片。
+
+    销号页只在「销号那一次」能传整改后照片，之后 close() 对已销号记录直接跳详情，
+    进不去了。所以 v1.0.12 的「照片删了可重传」在整改后照片上是空话：删掉就没了。
+    这个入口专门补那个坑 —— 详情页「整改后照片」下方就能选照片上传。
+
+    只接受已销号记录：没销号的记录还没整改，照片应该进「整改前」；挂到 after 上
+    会让台账出现「未销号却有整改后照片」的矛盾数据。
+    """
+    db = get_db()
+    r = db.execute("SELECT * FROM records WHERE id=?", (rid,)).fetchone()
+    if not r:
+        abort(404)
+    if r["status"] != "closed":
+        flash("销号后才能补拍整改后照片", "error")
+        return redirect(url_for("detail", rid=rid))
+    saved = save_photos(request.files.getlist("photos"), f"records/{rid}/after")
+    if not saved:
+        # 一张都没存成：要么没选文件，要么格式不支持（image_utils 抛 ValueError
+        # 时 save_photos 直接跳过）。别静默返回，用户会以为传上去了。
+        flash("没读到可用照片（支持 JPG/PNG/HEIC）", "error")
+        return redirect(url_for("detail", rid=rid))
+    db.executemany(
+        "INSERT INTO images(record_id, type, filepath, created_at) "
+        "VALUES(?,?,?,?)",
+        [(rid, "after", p[0], now()) for p in saved],
+    )
+    db.commit()
+    log_action("补拍整改后照片",
+               f"记录#{rid} {r['community'] or '未填小区'} · {len(saved)} 张")
+    flash(f"已补 {len(saved)} 张整改后照片", "ok")
     return redirect(url_for("detail", rid=rid))
 
 

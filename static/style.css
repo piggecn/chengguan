@@ -523,3 +523,13 @@ a.team-card:active, a.com-row:active, a.cat-chip:active, a.stat:active { opacity
 @media (min-width: 768px) {
   .existing-photos { max-width: 720px; margin: 0 auto; padding: 16px 0 0; }
 }
+
+/* ---------- 详情页「整改后照片」下方的补拍表单 ---------- */
+/* 手机上文件框、提示、按钮各占一行：按钮 48px 高，拇指点得中；
+   桌面端按钮不拉满整行，免得在宽屏上显得笨重 */
+.after-upload { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.after-upload-label { font-size: 14px; color: #555; }
+.after-upload-btn { width: 100%; }
+@media (min-width: 768px) {
+  .after-upload-btn { width: auto; align-self: flex-start; min-width: 160px; }
+}

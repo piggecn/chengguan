@@ -16,7 +16,7 @@
 {# 拍糊、拍错、拍重的照片在这里删掉，回表单重新拍一张补上就行 #}
 <section class="existing-photos">
   <h2>已有照片（{{ before|length + after|length }} 张）</h2>
-  <p class="muted small">点照片右上角的 × 可删；删错了可重新上传替换。</p>
+  <p class="muted small">点照片右上角的 × 可删；删错了可以在下面重新上传补回来。</p>
   {% if before %}
   <p class="muted small">现场照片（整改前）</p>
   <div class="photo-grid">
@@ -26,7 +26,7 @@
         <img src="{{ url_for('uploads', filepath=img.filepath) }}" alt="现场照片" loading="lazy">
       </a>
       <form method="post" action="{{ url_for('delete_photo', rid=r.id, iid=img.id) }}"
-            onsubmit="return confirm('删除这张照片？删了可以重新上传替换。');">
+            onsubmit="return confirm('删除这张照片？删了可以在下面“补充现场照片”重新上传。');">
         <input type="hidden" name="next" value="edit_record">
         <button class="photo-del" type="submit" aria-label="删除这张照片">×</button>
       </form>
@@ -43,7 +43,7 @@
         <img src="{{ url_for('uploads', filepath=img.filepath) }}" alt="整改照片" loading="lazy">
       </a>
       <form method="post" action="{{ url_for('delete_photo', rid=r.id, iid=img.id) }}"
-            onsubmit="return confirm('删除这张照片？删了可以重新上传替换。');">
+            onsubmit="return confirm('删除这张照片？删了可以在下面“补充整改后照片”重新上传。');">
         <input type="hidden" name="next" value="edit_record">
         <button class="photo-del" type="submit" aria-label="删除这张照片">×</button>
       </form>
@@ -114,6 +114,15 @@
     <span class="muted small" id="photo-hint">未选择照片</span>
     <p class="muted small">电脑端：微信里复制图片，聚焦本页按 Ctrl+V 直接贴进来</p>
   </label>
+  {% if r.status == 'closed' %}
+  {# 已销号的记录才需要补「整改后」照片：销号页对已销号记录直接跳详情，
+     只有在这里和详情页能补。不给 id="photo-input"，也不写 Ctrl+V ——
+     粘贴脚本绑的是现场照片那个框，这里说了做不到就是骗人。 #}
+  <label>补充整改后照片（可多张，删掉的在这里补回来）
+    <input type="file" name="photos_after" accept="image/*" multiple capture="environment"
+           class="input file">
+  </label>
+  {% endif %}
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   <button class="btn btn-primary" type="submit">保存修改</button>
 </form>

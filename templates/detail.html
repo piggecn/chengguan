@@ -48,7 +48,7 @@
       </a>
       {# 拍糊/拍错可以单张删掉再传，不用整条记录重录 #}
       <form method="post" action="{{ url_for('delete_photo', rid=r.id, iid=img.id) }}"
-            onsubmit="return confirm('删除这张照片？删了可以重新上传替换。');">
+            onsubmit="return confirm('删除这张照片？删了可以在编辑页重新上传。');">
         <input type="hidden" name="next" value="detail">
         <button class="photo-del" type="submit" aria-label="删除这张照片">×</button>
       </form>
@@ -71,7 +71,7 @@
         <img src="{{ url_for('uploads', filepath=img.filepath) }}" alt="整改照片" loading="lazy">
       </a>
       <form method="post" action="{{ url_for('delete_photo', rid=r.id, iid=img.id) }}"
-            onsubmit="return confirm('删除这张照片？删了可以重新上传替换。');">
+            onsubmit="return confirm('删除这张照片？删了可以在这里重新上传。');">
         <input type="hidden" name="next" value="detail">
         <button class="photo-del" type="submit" aria-label="删除这张照片">×</button>
       </form>
@@ -80,6 +80,24 @@
     <p class="muted">无整改照片</p>
     {% endfor %}
   </div>
+  {# 整改后照片删掉后得有地方补回来：销号页对已销号记录直接跳详情，进不去了。
+     上传表单必须放在照片网格「外面」—— 网格里每张照片自带一个删除表单，
+     嵌套 form 是非法 HTML，浏览器会把内层 form 丢掉，按钮就点不动了。
+     不加 data-draft：离线暂存只服务「录记录」，这不是草稿场景。 #}
+  <form class="after-upload" method="post" enctype="multipart/form-data"
+        action="{{ url_for('add_after_photos', rid=r.id) }}">
+    <label class="after-upload-label">整改后又拍了新的？在这里补
+      <input type="file" name="photos" accept="image/*" multiple capture="environment"
+             class="input file">
+    </label>
+    {# photo-preview / photo-hint 这两个 id 是 static/app.js 的预览+粘贴脚本认的：
+       本页只有这一个照片输入框，所以选中后能看缩略图，复制图片按 Ctrl+V 也能贴进来
+       （手机端浏览器拿不到剪贴板图片，文案里只承诺电脑端） #}
+    <div class="photo-preview-row" id="photo-preview"></div>
+    <span class="muted small" id="photo-hint">未选择照片</span>
+    <p class="muted small">电脑端：微信里复制图片，按 Ctrl+V 直接贴进来</p>
+    <button class="btn btn-primary after-upload-btn" type="submit">上传</button>
+  </form>
 </section>
 {% else %}
 <a class="btn btn-warning btn-block" href="{{ url_for('close', rid=r.id) }}">整改销号</a>
